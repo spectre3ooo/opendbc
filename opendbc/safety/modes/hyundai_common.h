@@ -47,6 +47,7 @@ static void hyundai_common_init(uint16_t param) {
   safety.hyundai_last_button_interaction = HYUNDAI_PREV_BUTTON_SAMPLES;
 
   safety.hyundai_main_button_prev = false;
+  safety.hyundai_cancel_resume = false;
   safety.hyundai_acc_main_on_prev = false;
   safety.hyundai_acc_main_on_tx = false;
   safety.hyundai_acc_main_on_mismatches = 0U;
@@ -89,14 +90,29 @@ static void hyundai_common_cruise_buttons_check(const uint8_t cruise_button, con
       enter_controls();
     }
 
+    // cancel is a pause/resume button on newer models: a press that begins with controls
+    // not allowed resumes on its falling edge, like resume does
+    bool cancel = cruise_button == HYUNDAI_BTN_CANCEL;
+    bool cancel_prev = safety.cruise_button_prev == HYUNDAI_BTN_CANCEL;
+    if (cancel && !cancel_prev) {
+      safety.hyundai_cancel_resume = !safety.controls_allowed;
+    }
+    bool cancel_resume = !cancel && cancel_prev && safety.hyundai_cancel_resume && safety.acc_main_on;
+    if (cancel_resume) {
+      enter_controls();
+    }
+
     // exit controls on cancel press
-    if (cruise_button == HYUNDAI_BTN_CANCEL) {
+    if (cancel) {
       exit_controls();
     }
 
-    // toggle main cruise state on rising edge of main cruise button
+    // toggle main cruise state on rising edge of main cruise button, entering controls when it turns on
     if (main_button && !safety.hyundai_main_button_prev && safety_setup.hyundai_longitudinal_main_cruise_toggleable) {
       safety.acc_main_on = !safety.acc_main_on;
+      if (safety.acc_main_on) {
+        enter_controls();
+      }
     }
 
     if (set || res) {

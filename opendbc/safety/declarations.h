@@ -335,6 +335,7 @@ typedef struct {
 
   uint8_t hyundai_last_button_interaction;  // button messages since the user pressed an enable button
   bool hyundai_main_button_prev;
+  bool hyundai_cancel_resume;  // the cancel (pause/resume) press began with controls not allowed
   bool hyundai_acc_main_on_prev;
   bool hyundai_acc_main_on_tx;
   uint32_t hyundai_acc_main_on_mismatches;
