@@ -116,22 +116,26 @@ class HyundaiLongitudinalBase(common.LongitudinalAccelSafetyTest):
   def test_set_resume_buttons(self):
     """
       SET and RESUME enter controls allowed on their falling edge.
+      CANCEL does too with main cruise on, when its press began with controls not allowed.
     """
-    for btn_prev in range(8):
-      for btn_cur in range(8):
-        self._rx(self._button_msg(Buttons.NONE))
-        self.safety.set_controls_allowed(0)
-        for _ in range(10):
-          self._rx(self._button_msg(btn_prev))
-          self.assertFalse(self.safety.get_controls_allowed())
+    for acc_main_on in (False, True):
+      for btn_prev in range(8):
+        for btn_cur in range(8):
+          with self.subTest(acc_main_on=acc_main_on, btn_prev=btn_prev, btn_cur=btn_cur):
+            self._rx(self._button_msg(Buttons.NONE))
+            self.safety.set_controls_allowed(0)
+            self.safety.set_acc_main_on(acc_main_on)
+            for _ in range(10):
+              self._rx(self._button_msg(btn_prev))
+              self.assertFalse(self.safety.get_controls_allowed())
 
-        # should enter controls allowed on falling edge and not transitioning to cancel
-        should_enable = btn_cur != btn_prev and \
-                        btn_cur != Buttons.CANCEL and \
-                        btn_prev in (Buttons.RESUME, Buttons.SET)
+            # should enter controls allowed on falling edge and not transitioning to cancel
+            should_enable = btn_cur != btn_prev and \
+                            btn_cur != Buttons.CANCEL and \
+                            (btn_prev in (Buttons.RESUME, Buttons.SET) or (btn_prev == Buttons.CANCEL and acc_main_on))
 
-        self._rx(self._button_msg(btn_cur))
-        self.assertEqual(should_enable, self.safety.get_controls_allowed())
+            self._rx(self._button_msg(btn_cur))
+            self.assertEqual(should_enable, self.safety.get_controls_allowed())
 
   def test_set_resume_resets_heartbeat_mismatches(self):
     for btn in (Buttons.SET, Buttons.RESUME):
@@ -150,6 +154,59 @@ class HyundaiLongitudinalBase(common.LongitudinalAccelSafetyTest):
     self.safety.set_controls_allowed(1)
     self._rx(self._button_msg(Buttons.CANCEL))
     self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_cancel_button_pause_resume(self):
+    """
+      CANCEL is pause/resume: a press while engaged pauses, and its release does not resume.
+      A press while paused resumes on its falling edge, only with main cruise on.
+    """
+    for acc_main_on in (False, True):
+      for engaged_at_press in (False, True):
+        with self.subTest(acc_main_on=acc_main_on, engaged_at_press=engaged_at_press):
+          self._rx(self._button_msg(Buttons.NONE))
+          self.safety.set_acc_main_on(acc_main_on)
+          self.safety.set_controls_allowed(engaged_at_press)
+
+          for _ in range(5):
+            self._rx(self._button_msg(Buttons.CANCEL))
+            self.assertFalse(self.safety.get_controls_allowed())
+
+          self._rx(self._button_msg(Buttons.NONE))
+          self.assertEqual(acc_main_on and not engaged_at_press, self.safety.get_controls_allowed())
+
+          # no further edges: stays as is
+          self._rx(self._button_msg(Buttons.NONE))
+          self.assertEqual(acc_main_on and not engaged_at_press, self.safety.get_controls_allowed())
+
+  def test_main_cruise_button_enters_controls(self):
+    """Main cruise turning on enters controls allowed, like stock engaging at the current speed; turning off does not"""
+    default_safety_mode = self.safety.get_current_safety_mode()
+    default_safety_param = self.safety.get_current_safety_param()
+    default_safety_param_sp = self.safety.get_current_safety_param_sp()
+
+    for main_cruise_toggleable in (True, False):
+      with self.subTest(main_cruise_toggleable=main_cruise_toggleable):
+        flag = HyundaiSafetyFlagsSP.LONG_MAIN_CRUISE_TOGGLEABLE if main_cruise_toggleable else 0
+        self.safety.set_current_safety_param_sp(default_safety_param_sp | flag)
+        self.safety.set_safety_hooks(default_safety_mode, default_safety_param)
+
+        self._rx(self._main_cruise_button_msg(0))
+        self._rx(self._main_cruise_button_msg(1))
+        self.assertEqual(main_cruise_toggleable, self.safety.get_acc_main_on())
+        self.assertEqual(main_cruise_toggleable, self.safety.get_controls_allowed())
+
+        # holding the button does not re-toggle
+        for _ in range(10):
+          self._rx(self._main_cruise_button_msg(1))
+        self.assertEqual(main_cruise_toggleable, self.safety.get_controls_allowed())
+
+        # turning main cruise off does not enter controls
+        self.safety.set_controls_allowed(0)
+        self._rx(self._main_cruise_button_msg(0))
+        self._rx(self._main_cruise_button_msg(1))
+        self.assertFalse(self.safety.get_acc_main_on())
+        self.assertFalse(self.safety.get_controls_allowed())
+    self.safety.set_current_safety_param_sp(default_safety_param_sp)
 
   def test_main_cruise_button(self):
     """Test that main cruise button correctly toggles acc_main_on state"""

@@ -1,9 +1,12 @@
 import numpy as np
 from opendbc.car import CanBusBase
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.crc import CRC16_XMODEM
 from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 from opendbc.sunnypilot.car.hyundai.lead_data_ext import LeadData, camera_scc_hud, canfd_lead_hud
+
+SET_SPEED_MAX = 145 * CV.KPH_TO_MS  # openpilot's V_CRUISE_MAX; an unset set speed is 255 km/h
 
 
 class CanBus(CanBusBase):
@@ -149,8 +152,15 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
     a_raw = accel  # noqa: F841
     a_val = np.clip(accel, accel_last - jn, accel_last + jn)  # noqa: F841
 
+  # stock shows a paused state (4) while main is on and a set speed is remembered, so the cluster keeps the set speed
+  # instead of "---"; the set speed is unset (255 km/h) until the first engagement after main turns on
+  if enabled:
+    acc_mode = 2 if gas_override else 1
+  else:
+    acc_mode = 4 if main_cruise_enabled and 0 < hud_control.setSpeed <= SET_SPEED_MAX + 0.1 else 0
+
   values = {
-    "ACCMode": 0 if not enabled else (2 if gas_override else 1),
+    "ACCMode": acc_mode,
     "MainMode_ACC": 1 if main_cruise_enabled else 0,
     "StopReq": 1 if tuning.stopping else 0,
     "aReqValue": tuning.actual_accel if enabled and not gas_override else 0,
